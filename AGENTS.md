@@ -13,7 +13,8 @@ infographic (usage in `.agents/skills/strava-infographic-today-group/SKILL.md`).
 - `infographic-group/` — Python infographic generator (`infographic.py` entry
   point, Strava API client, Playwright scraper, SQLite cache, renderers) and a
   small .NET console project.
-- `infographic-group/tests/` — pytest suite; `test_fixtures/` holds saved Strava pages.
+- `infographic-group/tests/` — pytest suite; its saved Strava pages live in
+  `infographic-group/test_fixtures/`.
 - `StravaSharp.OAuth2Client/` — .NET OAuth2 client library.
 
 ## Commands

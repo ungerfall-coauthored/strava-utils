@@ -22,23 +22,31 @@ Do not rebuild these cards:
 
 | Tier | Source in this repository | Requests for a year |
 |---|---|---|
-| Summary | `GET /athlete/activities` with `after`, `before`, `page`, and `per_page=200` (as in `strava_client.get_today_ride`) | a few pages |
+| Summary | `GET /athlete/activities` (the endpoint `strava_client.get_today_ride` calls for one day) with the year's `after` and `before`, paged with `per_page=200` until a page comes back empty | a few pages |
 | Detail | `strava_client.get_activity_detail` (`include_all_efforts=true`) | one per activity |
 | Streams | `strava_client.get_streams` | one per activity |
-| Riders | `strava_scraper.BrowserSession` profile, detail, and stream lookups | browser session |
+| Riders | `strava_scraper.BrowserSession` profile, detail, and stream lookups | one page load per profile or activity, plus one stream fetch per activity |
 
 Strava's default per-application read limit is 100 requests per 15 minutes and
-1,000 per day. Backfill details and streams once into the `activity_cache`
-table (`db.py`) and render from the cache.
+1,000 per day. Limits belong to the application that issued the token, so read
+the `X-ReadRateLimit-Limit` and `X-ReadRateLimit-Usage` response headers and
+throttle the backfill. Backfill details and streams once into the
+`activity_cache` table (`db.py`) and render from the cache.
+
+**Scopes:** with `activity:read`, the API omits "Only You" activities and
+privacy-zone data, so totals can differ from Strava's report.
+`activity:read_all` includes both; trim privacy zones from maps before sharing.
 
 **Rider history limit:** `get_activities_on_date` reads only the activities
 that a rider's profile page preloads, so it cannot reach most of a past year.
-Ideas 7 and 9 can start from rides already matched by earlier runs
-(`scraped_activities` and `similarity_cache`), but full-year coverage needs a
-new history source, such as the group members linked from your own activities
-with `athlete_count > 1`. These ideas use other athletes' activities and
-avatars: limit them to activities visible to your session and get consent
-before sharing.
+Ideas 7 and 9 can start from earlier runs: `scraped_activities` lists the rider
+activities found for each date, and `similarity_cache` stores their GPS overlap
+scores against each run's reference activity (a match scores at least
+`--min-similarity`). Full-year coverage needs a new history source, such as the
+group members that your own activity pages link to for activities with
+`athlete_count > 1`, read through the browser session. These ideas use other
+athletes' activities and avatars: limit them to activities visible to your
+session and get consent before sharing.
 
 ## Overview
 
@@ -64,16 +72,17 @@ before sharing.
   distance; the share of distance on roads new to you and the most repeated
   corridor.
 - **Data:** summary `map.summary_polyline` for a quick version, `latlng`
-  streams for precision.
-- **Build on:** grid cells like `_build_bucket_index` (about 100 m) to mark
-  first visits; `map_renderer` for OpenStreetMap tiles.
+  streams for precision. Seed the grid with earlier years' tracks so regular
+  roads do not count as new.
+- **Build on:** grid cells like `strava_scraper._build_bucket_index` (about
+  100 m) to mark first visits; `map_renderer` for OpenStreetMap tiles.
 
 ### 2. Climb Skyline
 
 - **Shows:** every detected climb drawn as a silhouette in one panoramic
   "mountain range", hardest in front; climb counts by category (Cat 4 to HC);
   time spent in each gradient band.
-- **Data:** `altitude` and `distance` streams, or `grade_smooth`.
+- **Data:** `distance`, `altitude` (or `grade_smooth`), and `time` streams.
 - **Build on:** detect sustained climbs (for example, at least 500 m at 3% or
   more) and score them by length × average gradient; reuse the gradient-fill
   style of `elevation_renderer`.
@@ -101,10 +110,10 @@ before sharing.
 
 ### 5. Form Waves
 
-- **Shows:** fitness (42-day load average), fatigue (7-day average), and form
-  (fitness minus fatigue) across the year, annotated with peak form, the
-  heaviest training block, the longest ride, and breaks; a donut of time in
-  heart-rate or power zones.
+- **Shows:** fitness (42-day exponentially weighted training load), fatigue
+  (7-day), and form (fitness minus fatigue) across the year, annotated with
+  peak form, the heaviest training block, the longest ride, and breaks; a
+  donut of time in heart-rate or power zones.
 - **Data:** `heartrate`, `watts`, and `time` streams for TRIMP or TSS; a
   summary fallback from `suffer_score`, `weighted_average_watts`, or
   `average_heartrate` with `moving_time`.
@@ -130,8 +139,9 @@ before sharing.
 - **Data:** summary `athlete_count > 1` for candidate group rides, `latlng`
   streams, and partners' activities.
 - **Build on:** the `riders`, `scraped_activities`, and `similarity_cache`
-  tables; `gps_similarity`; avatars from `riders/<id>/avatar.jpg` with
-  `layout_composer._circle_crop`. Subject to the rider history limit above.
+  tables; `strava_scraper.gps_similarity`; avatars from
+  `riders/<id>/avatar.jpg` with `layout_composer._circle_crop`. Subject to the
+  rider history limit above.
 
 ### 8. Drafting Dividend
 
@@ -139,8 +149,10 @@ before sharing.
   hilly by meters climbed per kilometer) for average speed, heart rate, power,
   and speed per heartbeat, with a headline such as "+X km/h at −Y bpm in a
   group".
-- **Data:** summary `average_speed`, `average_heartrate`, `average_watts`,
-  `total_elevation_gain`, and `distance`; the group label from
+- **Data:** summary `average_speed`, `average_heartrate`,
+  `total_elevation_gain`, and `distance`, plus `average_watts` only when
+  `device_watts` is true (estimated power is modeled from speed and gradient,
+  so it cannot show a drafting benefit); the group label from
   `athlete_count > 1` or idea 7 matches.
 - **Build on:** your own activities only. Show ride counts per band and skip
   bands with too few rides.
@@ -153,8 +165,8 @@ before sharing.
   shared roads rather than annual totals.
 - **Data:** both riders' `time`, `distance`, `altitude`, and `latlng` streams
   for shared rides; partners' streams via `BrowserSession.get_streams`.
-- **Build on:** `summarize_streams_aligned` extended with `time` and
-  `altitude`, and the climb detection from idea 2. Subject to the rider
+- **Build on:** `strava_client.summarize_streams_aligned` extended with `time`
+  and `altitude`, and the climb detection from idea 2. Subject to the rider
   history limit above.
 
 ### 10. Garage Odometer
@@ -168,7 +180,7 @@ before sharing.
 
 ## Suggested order
 
-1. Add a cached yearly backfill of summaries, then build the summary-only
-   ideas (3, 8, and 10).
+1. Add a cached yearly backfill of summaries, then build ideas 3, 8, and 10,
+   which need only summaries (plus one gear lookup per bike for idea 10).
 2. Add details and streams for ideas 1, 2, 4, 5, and 6.
 3. Solve rider history before ideas 7 and 9.
