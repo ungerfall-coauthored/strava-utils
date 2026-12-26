@@ -25,14 +25,22 @@ The ideas therefore use three sources:
 | Source | What it provides | Covers |
 |---|---|---|
 | Your Strava data | your rides, including `athlete_count` (the number of athletes Strava grouped into the activity, you included) | you |
-| Shared ride files | FIT or GPX files that members choose to send, from their bike computer or from Strava's "Export Original" or "Export GPX" on their own activity | members who opt in |
+| Shared ride files | FIT or GPX files that members choose to send, from their bike computer or from "Export Original" or "Export GPX" on their own activity on the Strava website | members who opt in |
 | Group sources | a WhatsApp chat export, historical weather and forecasts (Open-Meteo), and places (OpenStreetMap) | the group |
+
+Ideas that cover a season need more than seven days of your rides, so fetch
+them from the API each time you render, or read older tracks from your account
+export (see [Data sources](year-in-review-infographic-ideas.md#data-sources)).
 
 Cards built only from your rides contain only your data; anything about other
 members should come from files they share. Agree on this with the group before
 collecting files or chat exports, keep them out of this public repository, trim
-tracks near home addresses before posting, and let anyone opt out. This summary
-is for planning, not legal advice; read the policy before building.
+tracks near home addresses before posting, and let anyone opt out.
+
+Credit OpenStreetMap and Open-Meteo on cards that use their data, as their
+licenses require, and credit Garmin on cards that show Strava API data recorded
+on a Garmin device (Section 4.4). This summary is for planning, not legal
+advice; read the policy before building.
 
 ## Overview
 
@@ -40,10 +48,10 @@ is for planning, not legal advice; read the policy before building.
 |---|---|---|---|
 | 1 | Route Library | Which routes are ours? | Your rides |
 | 2 | Route Records | When did we ride each route best? | Your rides, weather |
-| 3 | Turnout Planner | When do most riders show up? | Your rides, chat |
+| 3 | Turnout Planner | When do most riders show up? | Your rides, weather, chat |
 | 4 | Coffee Atlas | Where do we stop? | Your rides, OpenStreetMap |
 | 5 | Headwind Hall of Fame | Which conditions did we ride through? | Your rides, weather |
-| 6 | Plan vs. Ride | Do our plans turn into rides? | Chat, your rides |
+| 6 | Plan vs. Ride | Do our plans turn into rides? | Chat, your rides, weather |
 | 7 | Elastic Band | Where did the group split and regroup? | Shared files |
 | 8 | Pull Chart | Who did the work at the front? | Shared files |
 | 9 | Season Awards | What is each member's strength? | Shared files, chat |
@@ -63,11 +71,12 @@ is for planning, not legal advice; read the policy before building.
 
 ### 2. Route Records
 
-- **Shows:** one card per regular route with its fastest group ride, biggest
-  turnout, and coldest, hottest, and windiest rides; a dot timeline of every
-  ride on the route shows whether the group is getting faster.
+- **Shows:** one card per regular route with its fastest group ride and its
+  biggest turnout, each labeled with that day's wind and temperature; a dot
+  timeline of every ride on the route, colored by wind speed, shows whether
+  the group is getting faster.
 - **Data:** for each route from idea 1, your `average_speed`, `athlete_count`,
-  `start_date_local`, and `average_temp`, plus hourly wind from Open-Meteo's
+  and `start_date_local`, plus hourly wind and temperature from Open-Meteo's
   historical weather API (a new external service). Your speed stands in for
   the group's.
 - **Build on:** the route clusters from idea 1.
@@ -78,8 +87,9 @@ is for planning, not legal advice; read the policy before building.
   temperature or rain, with a suggestion such as "Saturday 07:30 draws two
   more riders than Sunday 09:00".
 - **Data:** `athlete_count` and `start_date_local` from your rides, which count
-  only riders who recorded on Strava and were grouped with you; optionally,
-  ride polls from the chat export.
+  only riders who recorded on Strava and were grouped with you; hourly
+  temperature and precipitation from Open-Meteo; optionally, ride polls from
+  the chat export.
 - **Build on:** a matplotlib heatmap in the renderers' dark theme.
 
 ### 4. Coffee Atlas
@@ -107,11 +117,15 @@ is for planning, not legal advice; read the policy before building.
 
 - **Shows:** a calendar of ride calls from the chat matched to rides that
   happened: ridden as planned, cancelled (with that day's weather), or
-  spontaneous; the group's average start delay versus the announced time.
+  spontaneous; the group's average start delay versus the announced time,
+  measured from when your track leaves the meeting point.
 - **Data:** a WhatsApp chat export (announcements, polls, and location pins)
-  joined with your rides by date. Report group totals only, not who skipped.
-- **Build on:** a small chat-export parser; export formats differ by phone
-  platform and language.
+  joined by date with your rides and Open-Meteo weather. A ride you missed
+  looks cancelled unless a shared file or the chat shows that it happened.
+  Report group totals only, not who skipped.
+- **Build on:** a small chat-export parser that keeps only the messages these
+  ideas use. Exports are made by hand in the WhatsApp app, and their format
+  differs by phone platform and language.
 
 ### 7. Elastic Band
 
@@ -120,16 +134,19 @@ is for planning, not legal advice; read the policy before building.
   stops labeled; optionally a short animation of rider dots for the chat.
 - **Data:** members' shared files for the ride, aligned by timestamp and
   projected onto the route.
-- **Build on:** distance alignment like
+- **Build on:** GPS-to-route alignment like
   `strava_client.summarize_streams_aligned`, and `elevation_renderer`.
 
 ### 8. Pull Chart
 
 - **Shows:** estimated time at the front per rider, and a route map colored by
   who led each section.
-- **Data:** shared files with timestamps. Count a rider as leading only when
-  they are ahead of everyone by more than GPS error (around 10 m) for a whole
-  window, such as 30 seconds; shared power data helps confirm pulls.
+- **Data:** shared files with timestamps, ideally with power. Riders in a
+  paceline are about a bike length apart, while consumer GPS is typically
+  accurate only to about 5 m under open sky, so position alone shows only
+  riders clearly off the front, such as more than 10 m ahead of everyone for
+  30 seconds. Within the group, a rider whose power rises well above their
+  usual output while the others' power drops is likely pulling.
 - **Build on:** the alignment from idea 7. This idea is experimental; label
   the results as estimates.
 
@@ -150,8 +167,9 @@ is for planning, not legal advice; read the policy before building.
   ridden together, route and café of the week, the windiest moment, the next
   milestone (such as the 100th group ride), members' anniversaries in the
   group, and the weekend forecast for the usual meeting point.
-- **Data:** your rides, the chat export (join dates come from its join
-  messages), an Open-Meteo forecast, and shared files when available.
+- **Data:** your rides, a fresh chat export (join dates come from its join
+  messages, which go back only as far as the chat history on your phone),
+  Open-Meteo weather and forecast, and shared files when available.
 - **Build on:** the calculations from the other ideas, in a 1080 × 1920
   portrait card that reads well on phones.
 
@@ -159,5 +177,6 @@ is for planning, not legal advice; read the policy before building.
 
 1. Build ideas 1–5 first; they need only your rides plus public weather and
    map data.
-2. Add a chat-export parser for ideas 6 and 10.
+2. Agree on chat exports with the group, then add a chat-export parser for
+   ideas 6 and 10.
 3. Agree on file sharing with the group before ideas 7–9.
