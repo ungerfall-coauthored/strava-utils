@@ -20,33 +20,36 @@ Do not rebuild these cards:
 
 ## Data sources
 
-| Tier | Source in this repository | Requests for a year |
+| Tier | Source | Cost for a year |
 |---|---|---|
-| Summary | `GET /athlete/activities` (the endpoint `strava_client.get_today_ride` calls for one day) with the year's `after` and `before`, paged with `per_page=200` until a page comes back empty | a few pages |
-| Detail | `strava_client.get_activity_detail` (`include_all_efforts=true`) | one per activity |
-| Streams | `strava_client.get_streams` | one per activity |
-| Riders | `strava_scraper.BrowserSession` profile, detail, and stream lookups | one page load per profile or activity, plus one stream fetch per activity |
+| Export | Your Strava account archive (Settings → My Account → "Download your account"), including your activity files | one download |
+| Summary | `GET /athlete/activities` (the endpoint `strava_client.get_today_ride` calls for one day) with the year's `after` and `before`, paged with `per_page=200` until a page comes back empty | a few requests |
+| Detail | `strava_client.get_activity_detail` (`include_all_efforts=true`) | one request per activity |
+| Streams | `strava_client.get_streams` | one request per activity |
+| Shared files | FIT or GPX files that partners choose to send you | one file per partner and ride |
 
 Strava's default per-application read limit is 100 requests per 15 minutes and
 1,000 per day. Limits belong to the application that issued the token, so read
 the `X-ReadRateLimit-Limit` and `X-ReadRateLimit-Usage` response headers and
-throttle the backfill. Backfill details and streams once into the
-`activity_cache` table (`db.py`) and render from the cache.
+throttle requests.
+
+**API Policy:** Strava's [API Policy](https://www.strava.com/legal/api_policy)
+(effective June 1, 2026) lets an app show API data only to the athlete it
+belongs to (Section 2.3), forbids scraping and long-term archives of API data
+(Section 5.5), and allows caching for at most seven days (Section 6.2). Keep
+`activity_cache` (`db.py`) short-lived. Read multi-year history from your
+account export, whose activity files hold the recorded samples behind the
+streams, and use the API only for fields the export lacks.
 
 **Scopes:** with `activity:read`, the API omits "Only You" activities and
 privacy-zone data, so totals can differ from Strava's report.
 `activity:read_all` includes both; trim privacy zones from maps before sharing.
 
-**Rider history limit:** `get_activities_on_date` reads only the activities
-that a rider's profile page preloads, so it cannot reach most of a past year.
-Ideas 7 and 9 can start from earlier runs: `scraped_activities` lists the rider
-activities found for each date, and `similarity_cache` stores their GPS overlap
-scores against each run's reference activity (a match scores at least
-`--min-similarity`). Full-year coverage needs a new history source, such as the
-group members that your own activity pages link to for activities with
-`athlete_count > 1`, read through the browser session. These ideas use other
-athletes' activities and avatars: limit them to activities visible to your
-session and get consent before sharing.
+**Partners' rides:** ideas 7 and 9 need other riders' activities. The
+repository's `BrowserSession` lookups scrape Strava pages, which Section 5.5
+forbids, and Section 2.3 forbids showing other users' Strava Data. Build these
+ideas from activity files that partners choose to share; see
+[Community infographic ideas](community-infographic-ideas.md#data-access).
 
 ## Overview
 
@@ -58,9 +61,9 @@ session and get consent before sharing.
 | 4 | Daylight and Temperature | In what conditions do you ride? | Summary and detail |
 | 5 | Form Waves | When were you fittest? | Streams, summary fallback |
 | 6 | Segment Progress Strips | Are you faster on your regular segments? | Detail |
-| 7 | Crew Constellation | Who do you actually ride with? | Summary, streams, riders |
+| 7 | Crew Constellation | Who do you actually ride with? | Summary, streams, shared files |
 | 8 | Drafting Dividend | What is riding in a group worth? | Summary |
-| 9 | Rivalry Cards | Who wins the climbs on shared rides? | Riders' streams |
+| 9 | Rivalry Cards | Who wins the climbs on shared rides? | Shared files |
 | 10 | Garage Odometer | Which bike carried the year? | Summary and gear |
 
 ## Ideas
@@ -72,8 +75,8 @@ session and get consent before sharing.
   distance; the share of distance on roads new to you and the most repeated
   corridor.
 - **Data:** summary `map.summary_polyline` for a quick version, `latlng`
-  streams for precision. Seed the grid with earlier years' tracks so regular
-  roads do not count as new.
+  streams for precision. Seed the grid with earlier years' tracks from your
+  account export so regular roads do not count as new.
 - **Build on:** grid cells like `strava_scraper._build_bucket_index` (about
   100 m) to mark first visits; `map_renderer` for OpenStreetMap tiles.
 
@@ -128,7 +131,8 @@ session and get consent before sharing.
 - **Data:** detail `segment_efforts` (`segment.id`, `elapsed_time`,
   `start_date_local`, `pr_rank`), which `get_activity_detail` already
   requests.
-- **Build on:** cached details in `activity_cache`.
+- **Build on:** details fetched when rendering and cached for at most seven
+  days.
 
 ### 7. Crew Constellation
 
@@ -136,12 +140,11 @@ session and get consent before sharing.
   nodes; edge thickness is shared distance and node rings count shared rides;
   monthly solo versus group distance; the date each partner first rode with
   you. Unlike Strava's podium, it measures riding together rather than totals.
-- **Data:** summary `athlete_count > 1` for candidate group rides, `latlng`
-  streams, and partners' activities.
-- **Build on:** the `riders`, `scraped_activities`, and `similarity_cache`
-  tables; `strava_scraper.gps_similarity`; avatars from
-  `riders/<id>/avatar.jpg` with `layout_composer._circle_crop`. Subject to the
-  rider history limit above.
+- **Data:** summary `athlete_count > 1` for candidate group rides, your
+  `latlng` streams, and files that partners share.
+- **Build on:** `strava_scraper.gps_similarity` to match shared files to your
+  rides, and `layout_composer._circle_crop` for photos that partners provide.
+  See partners' rides above.
 
 ### 8. Drafting Dividend
 
@@ -163,11 +166,12 @@ session and get consent before sharing.
   distance, climbs won (faster ascent of the same climb), fastest flat
   kilometer, and a season score such as "climbs 14–9". It compares efforts on
   shared roads rather than annual totals.
-- **Data:** both riders' `time`, `distance`, `altitude`, and `latlng` streams
-  for shared rides; partners' streams via `BrowserSession.get_streams`.
+- **Data:** time, distance, altitude, and position samples for each shared
+  ride: yours from streams or export files, and your partner's from a file
+  they share.
 - **Build on:** `strava_client.summarize_streams_aligned` extended with `time`
-  and `altitude`, and the climb detection from idea 2. Subject to the rider
-  history limit above.
+  and `altitude`, and the climb detection from idea 2. See partners' rides
+  above.
 
 ### 10. Garage Odometer
 
@@ -180,7 +184,7 @@ session and get consent before sharing.
 
 ## Suggested order
 
-1. Add a cached yearly backfill of summaries, then build ideas 3, 8, and 10,
-   which need only summaries (plus one gear lookup per bike for idea 10).
-2. Add details and streams for ideas 1, 2, 4, 5, and 6.
-3. Solve rider history before ideas 7 and 9.
+1. Build ideas 3, 8, and 10 first; they need only activity summaries (plus one
+   gear lookup per bike for idea 10).
+2. Add your account export, details, and streams for ideas 1, 2, 4, 5, and 6.
+3. Set up file sharing with partners before ideas 7 and 9.
