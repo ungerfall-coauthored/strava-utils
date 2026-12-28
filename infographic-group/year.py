@@ -2,7 +2,7 @@
 """Year-in-review tools for your own Strava bulk export.
 
 Examples (run from ``infographic-group``):
-    python year.py import ~/development/ungerfall-coauthored/strava-export/export.zip
+    python year.py import ~/Downloads/export_12345678.zip
     python year.py home
     python year.py classic --year 2026
 """
@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import sqlite3
 import sys
 from pathlib import Path
 
 import year_store
-from year_privacy import DEFAULT_RADIUS_M, detect_home, resolve_privacy
+from year_privacy import DEFAULT_RADIUS_M, OFFSET_SHARE, detect_places, resolve_privacy
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "output"
 
@@ -26,19 +27,16 @@ def _add_render_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--out", help="Output directory (default: <repo>/output/year-<YEAR>)")
     parser.add_argument("--timezone",
                         help="IANA time zone for local times (default: $STRAVA_UTILS_TZ or system)")
-    parser.add_argument("--home", metavar="LAT,LON",
-                        help="Center of the hidden home area (default: detected)")
+    parser.add_argument("--home", metavar="LAT,LON", action="append",
+                        help="Place to hide instead of the detected ones; repeat for several")
     parser.add_argument("--privacy-radius", type=float, default=DEFAULT_RADIUS_M, metavar="M",
-                        help=f"Hide track points this close to home (default: {DEFAULT_RADIUS_M:.0f}; 0 disables)")
+                        help="Never draw tracks this close to a hidden place "
+                             f"(default: {DEFAULT_RADIUS_M:.0f}; 0 draws tracks unmasked)")
     parser.add_argument("--types", help="Comma-separated activity types to include (default: all)")
 
 
 def _privacy(conn, args):
-    privacy = resolve_privacy(conn, args.home, args.privacy_radius)
-    if args.privacy_radius > 0 and not privacy.active:
-        print("warning: no home area detected; tracks are not masked. Pass --home LAT,LON.",
-              file=sys.stderr)
-    return privacy
+    return resolve_privacy(conn, args.home, args.privacy_radius)
 
 
 def _cmd_import(conn, args) -> int:
@@ -52,6 +50,8 @@ def _cmd_import(conn, args) -> int:
     print()
     print(f"Imported {report.activities} activities "
           f"({report.with_samples} with samples, {report.without_file} without a file).")
+    if report.removed:
+        print(f"  Removed {report.removed} activities that are no longer in the export.")
     if report.missing_files:
         print(f"  {len(report.missing_files)} listed files were missing from the export.")
     for activity_id, error in sorted(report.errors.items()):
@@ -60,13 +60,17 @@ def _cmd_import(conn, args) -> int:
 
 
 def _cmd_home(conn, args) -> int:
-    home = detect_home(conn)
-    if home is None:
-        print("No home area detected (fewer than 3 activities start or end in one place).")
+    places = detect_places(conn)
+    if not places:
+        print("No place detected where 3 or more activities start or end.")
         return 1
-    print(f"Detected home area: {home.lat:.4f},{home.lon:.4f} "
-          f"({home.endpoints} activity starts/ends within ~250 m).")
-    print("Points within --privacy-radius of it are hidden; override with --home LAT,LON.")
+    print("Places where 3 or more of your activities start or end (number of starts and ends):")
+    for place in places:
+        print(f"  {place.lat:.4f},{place.lon:.4f}  ({place.endpoints})")
+    print(f"Tracks never come within --privacy-radius ({DEFAULT_RADIUS_M:.0f} m by default) of "
+          f"these places. Each hidden area is {1 + OFFSET_SHARE:g} times that radius and is "
+          "shifted at random so that it is not centered on its place. Choose the places "
+          "yourself with --home LAT,LON (repeatable).")
     return 0
 
 
@@ -95,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     import_parser.add_argument("--workers", type=int,
                                help="Parallel file parsers (default: CPU count, max 8)")
 
-    commands.add_parser("home", help="Show the detected home area that privacy masking hides")
+    commands.add_parser("home", help="List the detected places that privacy masking hides")
 
     classic_parser = commands.add_parser("classic", help="Render strava_py plots for one year")
     _add_render_args(classic_parser)
@@ -104,12 +108,16 @@ def main(argv: list[str] | None = None) -> int:
                                          "calendar", "dumbbell"])
 
     args = parser.parse_args(argv)
-    conn = year_store.connect(args.db)
+    handler = {"import": _cmd_import, "home": _cmd_home, "classic": _cmd_classic}[args.command]
     try:
-        handler = {"import": _cmd_import, "home": _cmd_home, "classic": _cmd_classic}
-        return handler[args.command](conn, args)
-    finally:
-        conn.close()
+        conn = year_store.connect(args.db)
+        try:
+            return handler(conn, args)
+        finally:
+            conn.close()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
+import csv
+import stat
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -43,6 +47,24 @@ def test_reimport_replaces_samples(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM samples").fetchone()[0] == before
 
 
+def test_reimport_mirrors_activities_deleted_or_stripped_on_strava(tmp_path):
+    conn, _ = _imported(tmp_path)
+    activities_csv = tmp_path / "export" / "activities.csv"
+    header, *rows = csv.reader(activities_csv.read_text().splitlines())
+    rows = [row for row in rows if row[0] != "101"]  # deleted on Strava
+    for row in rows:
+        if row[0] == "102":
+            row[header.index("Filename")] = ""  # GPS data removed on Strava
+    with activities_csv.open("w", newline="") as handle:
+        csv.writer(handle).writerows([header, *rows])
+    report = year_import.import_export(activities_csv.parent, conn, workers=1)
+    assert report.removed == 1
+    assert 101 not in _sample_counts(conn)
+    assert _sample_counts(conn)[102] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM samples WHERE activity_id IN (101, 102)").fetchone()[0] == 0
+
+
 def test_parallel_import_matches_serial(tmp_path):
     serial, _ = _imported(tmp_path)
     parallel = year_store.connect(tmp_path / "parallel.db")
@@ -61,12 +83,25 @@ def test_year_filter_uses_local_time(tmp_path):
     assert {row["id"] for row in rides} == {101, 102, 106, 107}
 
 
-def test_file_start_time_is_preferred(tmp_path):
+def test_dates_come_from_the_csv_and_samples_from_the_file(tmp_path):
     conn, _ = _imported(tmp_path)
     row = conn.execute("SELECT * FROM activities WHERE id = 101").fetchone()
     assert row["file_start_utc"] == "2026-03-14T07:00:00Z"
-    assert year_store.start_utc(row).isoformat() == "2026-03-14T07:00:00+00:00"
     assert year_store.track(conn, 101)[0] == (year_fixtures.HOME[0], year_fixtures.HOME[1])
+    # A device clock that was wrong when recording must not move the activity.
+    conn.execute("UPDATE activities SET file_start_utc = '1989-12-31T00:00:00Z' WHERE id = 101")
+    row = conn.execute("SELECT * FROM activities WHERE id = 101").fetchone()
+    assert year_store.start_utc(row).isoformat() == "2026-03-14T07:00:00+00:00"
+    assert year_store.samples_start_utc(row).year == 1989
+    utc = year_store.resolve_timezone("UTC")
+    assert 101 in [activity["id"] for activity in year_store.activities_in_year(conn, 2026, utc)]
+
+
+def test_new_database_is_private(tmp_path):
+    path = tmp_path / "private" / "store.db"
+    year_store.connect(path).close()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
 
 
 def test_default_db_path_respects_environment(monkeypatch, tmp_path):
@@ -81,3 +116,5 @@ def test_timezone_resolution_order(monkeypatch):
     monkeypatch.setenv("STRAVA_UTILS_TZ", "Asia/Tokyo")
     assert str(year_store.resolve_timezone()) == "Asia/Tokyo"
     assert str(year_store.resolve_timezone("Europe/Istanbul")) == "Europe/Istanbul"
+    with pytest.raises(ValueError, match="Mars/Olympus"):
+        year_store.resolve_timezone("Mars/Olympus")

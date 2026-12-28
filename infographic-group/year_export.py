@@ -247,39 +247,48 @@ def _parse_fit(data: bytes, min_interval: float) -> ParsedFile:
     import fitdecode
 
     points = []
-    with fitdecode.FitReader(io.BytesIO(data), check_crc=fitdecode.CrcCheck.DISABLED) as reader:
-        for frame in reader:
-            if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
-                continue
-
-            def value(*names):
-                for name in names:
-                    if frame.has_field(name):
-                        found = frame.get_value(name)
-                        if found is not None:
-                            return found
-                return None
-
-            when = value("timestamp")
-            if isinstance(when, dt.datetime) and when.tzinfo is None:
-                when = when.replace(tzinfo=dt.timezone.utc)
-            lat = value("position_lat")
-            lon = value("position_long")
-            if lat is not None and lon is not None:
-                lat, lon = lat * SEMICIRCLES_TO_DEG, lon * SEMICIRCLES_TO_DEG
-            else:
-                lat = lon = None
-            points.append((
-                when if isinstance(when, dt.datetime) else None,
-                lat, lon,
-                value("enhanced_altitude", "altitude"),
-                value("distance"),
-                value("heart_rate"),
-                value("power"),
-                value("cadence"),
-                value("temperature"),
-            ))
+    try:
+        with fitdecode.FitReader(io.BytesIO(data),
+                                 check_crc=fitdecode.CrcCheck.DISABLED) as reader:
+            for frame in reader:
+                if not isinstance(frame, fitdecode.FitDataMessage) or frame.name != "record":
+                    continue
+                points.append(_fit_point(frame))
+    except fitdecode.FitError:
+        # Keep the records before a truncated or corrupt tail.
+        if not points:
+            raise
     return _finish(points, min_interval)
+
+
+def _fit_point(frame) -> tuple:
+    def value(*names):
+        for name in names:
+            if frame.has_field(name):
+                found = frame.get_value(name)
+                if found is not None:
+                    return found
+        return None
+
+    when = value("timestamp")
+    if isinstance(when, dt.datetime) and when.tzinfo is None:
+        when = when.replace(tzinfo=dt.timezone.utc)
+    lat = value("position_lat")
+    lon = value("position_long")
+    if lat is not None and lon is not None:
+        lat, lon = lat * SEMICIRCLES_TO_DEG, lon * SEMICIRCLES_TO_DEG
+    else:
+        lat = lon = None
+    return (
+        when if isinstance(when, dt.datetime) else None,
+        lat, lon,
+        value("enhanced_altitude", "altitude"),
+        value("distance"),
+        value("heart_rate"),
+        value("power"),
+        value("cadence"),
+        value("temperature"),
+    )
 
 
 def _parse_time(text: str | None) -> dt.datetime | None:

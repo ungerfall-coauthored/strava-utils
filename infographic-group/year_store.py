@@ -10,8 +10,9 @@ from __future__ import annotations
 import datetime as dt
 import os
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ACTIVITY_COLUMNS = (
     "id", "date_raw", "start_utc", "file_start_utc", "name", "type", "sport_type",
@@ -94,7 +95,10 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     path = default_db_path() if path is None else Path(path).expanduser()
     in_memory = str(path) == ":memory:"
     if not in_memory:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        # The database holds the athlete's GPS history, so new files are private.
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not path.exists():
+            path.touch(mode=0o600)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     if not in_memory:
@@ -128,6 +132,16 @@ def replace_samples(conn: sqlite3.Connection, activity_id: int,
     )
 
 
+def remove_activities_except(conn: sqlite3.Connection, keep: Iterable[int]) -> int:
+    """Delete every activity not in ``keep``, with its samples; return how many were deleted."""
+    keep = set(keep)
+    stale = [(row[0],) for row in conn.execute("SELECT id FROM activities").fetchall()
+             if row[0] not in keep]
+    conn.executemany("DELETE FROM samples WHERE activity_id = ?", stale)
+    conn.executemany("DELETE FROM activities WHERE id = ?", stale)
+    return len(stale)
+
+
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute(
         "INSERT INTO meta (key, value) VALUES (?, ?) "
@@ -154,13 +168,29 @@ def _system_timezone() -> str | None:
 
 def resolve_timezone(name: str | None = None) -> ZoneInfo:
     """Return the time zone for local times: argument, $STRAVA_UTILS_TZ, system, UTC."""
-    return ZoneInfo(name or os.environ.get("STRAVA_UTILS_TZ") or _system_timezone() or "UTC")
+    key = name or os.environ.get("STRAVA_UTILS_TZ") or _system_timezone() or "UTC"
+    try:
+        return ZoneInfo(key)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"Unknown time zone: {key!r}") from exc
+
+
+def _parse_utc(value: str) -> dt.datetime:
+    return dt.datetime.strptime(value, UTC_FORMAT).replace(tzinfo=dt.timezone.utc)
 
 
 def start_utc(activity: sqlite3.Row | dict) -> dt.datetime:
-    """Start time in UTC, preferring the activity file's first timestamp."""
-    value = activity["file_start_utc"] or activity["start_utc"]
-    return dt.datetime.strptime(value, UTC_FORMAT).replace(tzinfo=dt.timezone.utc)
+    """Start time in UTC from ``activities.csv``, as Strava shows it."""
+    return _parse_utc(activity["start_utc"])
+
+
+def samples_start_utc(activity: sqlite3.Row | dict) -> dt.datetime:
+    """Time of the activity file's first sample; sample ``t`` values count from it.
+
+    Year and date logic uses :func:`start_utc` instead, because device clocks
+    can stamp a file with a wrong date.
+    """
+    return _parse_utc(activity["file_start_utc"] or activity["start_utc"])
 
 
 def local_start(activity: sqlite3.Row | dict, tz: dt.tzinfo) -> dt.datetime:

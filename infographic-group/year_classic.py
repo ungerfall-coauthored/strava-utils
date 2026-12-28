@@ -4,26 +4,31 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-import pandas as pd
+import matplotlib
 
-import year_store
-from year_privacy import Privacy
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import pandas as pd  # noqa: E402
 
-PLOTS = ("facets", "map", "elevations", "landscape", "calendar", "dumbbell")
+import year_store  # noqa: E402
+from year_privacy import Privacy  # noqa: E402
+
+TRACK_PLOTS = ("facets", "map", "elevations", "landscape")
+PLOTS = TRACK_PLOTS + ("calendar", "dumbbell")
 POINT_COLUMNS = ["lon", "lat", "ele", "time", "name", "dist"]
 # stravavis parses "Activity Date" with this layout (English month names).
 STRAVAVIS_DATE_FORMAT = "%b %d, %Y, %I:%M:%S %p"
 
 
 def points_frame(conn: sqlite3.Connection, activities: Iterable[sqlite3.Row],
-                 privacy: Privacy, split_hidden: bool) -> pd.DataFrame:
+                 privacy: Privacy) -> pd.DataFrame:
     """Visible GPS points in the layout stravavis expects (``time`` is naive UTC).
 
-    With ``split_hidden`` each visible run gets its own name, so line plots do
-    not bridge the hidden area around home.
+    ``name`` is the activity ID. A row of NaN separates an activity's visible
+    runs, so line plots never bridge an area that ``privacy`` hides.
     """
     frames = []
     for activity in activities:
@@ -32,15 +37,26 @@ def points_frame(conn: sqlite3.Connection, activities: Iterable[sqlite3.Row],
             "AND lat IS NOT NULL AND lon IS NOT NULL ORDER BY t",
             (activity["id"],),
         ).fetchall()
-        start = year_store.start_utc(activity).replace(tzinfo=None)
+        start = year_store.samples_start_utc(activity).replace(tzinfo=None)
+        lat, lon, ele, dist, time = [], [], [], [], []
         for index, run in enumerate(privacy.segments([tuple(row) for row in rows])):
+            if index:
+                for column in (lat, lon, ele, dist, time):
+                    column.append(None)
+            for point_lat, point_lon, point_ele, point_dist, t in run:
+                lat.append(point_lat)
+                lon.append(point_lon)
+                ele.append(point_ele)
+                dist.append(point_dist)
+                time.append(start + dt.timedelta(seconds=t))
+        if lat:
             frames.append(pd.DataFrame({
-                "lon": [point[1] for point in run],
-                "lat": [point[0] for point in run],
-                "ele": [point[2] for point in run],
-                "time": [start + dt.timedelta(seconds=point[4]) for point in run],
-                "name": f"{activity['id']}-{index}" if split_hidden else str(activity["id"]),
-                "dist": [point[3] for point in run],
+                "lon": pd.Series(lon, dtype=float),
+                "lat": pd.Series(lat, dtype=float),
+                "ele": pd.Series(ele, dtype=float),
+                "time": pd.Series(pd.to_datetime(time)),
+                "name": str(activity["id"]),
+                "dist": pd.Series(dist, dtype=float),
             }))
     if not frames:
         return pd.DataFrame(columns=POINT_COLUMNS)
@@ -62,6 +78,16 @@ def activities_frame(activities: Iterable[sqlite3.Row], tz: dt.tzinfo | None) ->
     return pd.DataFrame(rows, columns=["Activity Date", "Distance", "Elapsed Time"])
 
 
+def _draw(plot: Callable, *args, **kwargs) -> None:
+    """Call a stravavis plot and close the figures it leaves open."""
+    before = set(plt.get_fignums())
+    try:
+        plot(*args, **kwargs)
+    finally:
+        for number in set(plt.get_fignums()) - before:
+            plt.close(number)
+
+
 def render_classic(conn: sqlite3.Connection, year: int, out_dir: str | Path,
                    tz: dt.tzinfo, privacy: Privacy, plots: Iterable[str] = PLOTS,
                    types: set[str] | None = None) -> list[Path]:
@@ -74,6 +100,8 @@ def render_classic(conn: sqlite3.Connection, year: int, out_dir: str | Path,
     out_dir.mkdir(parents=True, exist_ok=True)
 
     activities = year_store.activities_in_year(conn, year, tz, types)
+    if not activities:
+        raise ValueError(f"No activities in {year}")
     outdoor = [a for a in activities if not year_store.is_virtual(a)]
     written: list[Path] = []
 
@@ -82,31 +110,32 @@ def render_classic(conn: sqlite3.Connection, year: int, out_dir: str | Path,
         written.append(path)
         return str(path)
 
-    track_plots = [p for p in plots if p in ("facets", "map", "elevations", "landscape")]
-    if track_plots:
-        whole = points_frame(conn, outdoor, privacy, split_hidden=False)
-        if whole.empty:
+    if any(p in TRACK_PLOTS for p in plots):
+        if privacy.unresolved:
+            raise ValueError("No home area to hide: pass --home LAT,LON, or --privacy-radius 0 "
+                             "to draw tracks unmasked")
+        frame = points_frame(conn, outdoor, privacy)
+        if frame.empty:
             raise ValueError(f"No GPS tracks for {year}")
         if "facets" in plots:
             from stravavis.plot_facets import plot_facets
-            plot_facets(whole, output_file=target("facets"))
+            _draw(plot_facets, frame, output_file=target("facets"))
         if "map" in plots:
             from stravavis.plot_map import plot_map
-            split = points_frame(conn, outdoor, privacy, split_hidden=True)
-            plot_map(split, None, None, None, None, 0.4, 0.4, target("map"))
+            _draw(plot_map, frame, None, None, None, None, 0.4, 0.4, target("map"))
         if "elevations" in plots:
             from stravavis.plot_elevations import plot_elevations
-            plot_elevations(whole, output_file=target("elevations"))
+            _draw(plot_elevations, frame, output_file=target("elevations"))
         if "landscape" in plots:
             from stravavis.plot_landscape import plot_landscape
-            plot_landscape(whole, output_file=target("landscape"))
+            _draw(plot_landscape, frame, output_file=target("landscape"))
 
     if "calendar" in plots:
         from stravavis.plot_calendar import plot_calendar
-        plot_calendar(activities_frame(activities, tz), year, year, None, 15, 9,
-                      target("calendar"))
+        _draw(plot_calendar, activities_frame(activities, tz), year, year, None, 15, 9,
+              target("calendar"))
     if "dumbbell" in plots:
         from stravavis.plot_dumbbell import plot_dumbbell
-        plot_dumbbell(activities_frame(activities, None), year, year, str(tz), 34, 34,
-                      target("dumbbell"))
+        _draw(plot_dumbbell, activities_frame(activities, None), year, year, str(tz), 34, 34,
+              target("dumbbell"))
     return written

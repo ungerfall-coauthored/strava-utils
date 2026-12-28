@@ -3,6 +3,7 @@ import gzip
 import sys
 from pathlib import Path
 
+import fitdecode
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -75,6 +76,16 @@ def test_fit_fixture_converts_semicircles_to_degrees():
     assert lat == pytest.approx(year_fixtures.HOME[0], abs=1e-5)
     assert lon == pytest.approx(year_fixtures.HOME[1], abs=1e-5)
     assert max(sample[6] for sample in parsed.samples) == 240
+
+
+def test_truncated_fit_keeps_the_readable_records():
+    data = year_fixtures.FIT_FIXTURE.read_bytes()
+    full = year_export.parse_activity_file("a.fit", data)
+    partial = year_export.parse_activity_file("a.fit", data[: len(data) // 2])
+    assert 0 < len(partial.samples) < len(full.samples)
+    assert partial.start_utc == full.start_utc
+    with pytest.raises(fitdecode.FitError):
+        year_export.parse_activity_file("a.fit", data[:20])
 
 
 def test_min_interval_thins_samples():

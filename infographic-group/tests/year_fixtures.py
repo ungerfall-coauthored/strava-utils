@@ -218,3 +218,17 @@ def write_export(root: Path, as_zip: bool = False) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     return folder
+
+
+def add_straight_ride(conn, activity_id: int, start: tuple[float, float],
+                      end: tuple[float, float], count: int = 100) -> None:
+    """Store a ride along a straight line from ``start`` to ``end``, sampled every 10 s."""
+    import year_store
+
+    year_store.upsert_activity(conn, {"id": activity_id, "start_utc": "2026-04-01T07:00:00Z",
+                                      "type": "Ride", "sport_type": "Ride"})
+    samples = [(index * 10.0,
+                start[0] + (end[0] - start[0]) * index / (count - 1),
+                start[1] + (end[1] - start[1]) * index / (count - 1),
+                100.0, index * 50.0, None, None, None, None) for index in range(count)]
+    year_store.replace_samples(conn, activity_id, None, samples)

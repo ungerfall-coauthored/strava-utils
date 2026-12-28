@@ -21,6 +21,7 @@ class ImportReport:
     activities: int = 0
     with_samples: int = 0
     without_file: int = 0
+    removed: int = 0
     missing_files: list[int] = field(default_factory=list)
     errors: dict[int, str] = field(default_factory=dict)
 
@@ -42,21 +43,29 @@ def _batches(items: list, size: int) -> Iterator[list]:
 def import_export(source_path: str | Path, conn: sqlite3.Connection,
                   min_interval: float = 1.0, workers: int | None = None,
                   progress: Callable[[int, int], None] | None = None) -> ImportReport:
-    """Load activities.csv and every activity file; re-importing updates rows in place."""
+    """Load activities.csv and every activity file so the store mirrors the export.
+
+    Re-importing updates rows in place, deletes activities that the export no
+    longer lists, and keeps earlier samples when a listed file is missing or broken.
+    """
     source = year_export.ExportSource(source_path)
     try:
         activities = year_export.read_activities_csv(source.activities_csv_text())
+        if not activities:
+            raise ValueError("activities.csv lists no activities")
         report = ImportReport(activities=len(activities))
+        with_files = []
         with conn:
             for activity in activities:
                 year_store.upsert_activity(conn, activity)
-
-        with_files = []
-        for activity in activities:
-            if year_export.is_supported_file(activity["filename"]):
-                with_files.append(activity)
-            else:
-                report.without_file += 1
+                if year_export.is_supported_file(activity["filename"]):
+                    with_files.append(activity)
+                else:
+                    report.without_file += 1
+                    year_store.replace_samples(conn, activity["id"], None, [])
+            # The export lists every activity, so the rest were deleted on Strava.
+            report.removed = year_store.remove_activities_except(
+                conn, (activity["id"] for activity in activities))
 
         workers = workers or min(os.cpu_count() or 1, 8)
         pool = ProcessPoolExecutor(max_workers=workers) if workers > 1 else None
