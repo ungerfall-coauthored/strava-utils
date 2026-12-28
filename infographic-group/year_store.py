@@ -224,6 +224,7 @@ def activities_in_year(conn: sqlite3.Connection, year: int, tz: dt.tzinfo,
 
 
 def samples(conn: sqlite3.Connection, activity_id: int) -> list[sqlite3.Row]:
+    """All samples of an activity, unmasked; hide positions with ``year_privacy`` before drawing."""
     return conn.execute(
         f"SELECT {', '.join(SAMPLE_COLUMNS)} FROM samples WHERE activity_id = ? ORDER BY t",
         (activity_id,),
@@ -231,6 +232,7 @@ def samples(conn: sqlite3.Connection, activity_id: int) -> list[sqlite3.Row]:
 
 
 def track(conn: sqlite3.Connection, activity_id: int) -> list[tuple[float, float]]:
+    """Raw (lat, lon) positions; draw only the runs from ``Privacy.segments``."""
     return [
         (row["lat"], row["lon"])
         for row in conn.execute(
