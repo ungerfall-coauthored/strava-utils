@@ -15,6 +15,7 @@ MIN_GRADE_PCT = 3.0
 MAX_DIP_M = 10.0
 SMOOTH_HALF_WINDOW_M = 50.0
 SAME_CLIMB_M = 200.0
+SAME_END_SHARE = 0.1  # the ends of a long climb may differ by this share of its length
 MAX_STEP_S = 30.0
 # Strava-style categories by length (m) × average gradient (%).
 CATEGORIES = ((80_000, "HC"), (64_000, "Cat 1"), (32_000, "Cat 2"), (16_000, "Cat 3"),
@@ -90,22 +91,30 @@ def detect(rows: list) -> list[Climb]:
     for i in range(1, len(rows)):
         if eles[i] > eles[peak]:
             peak = i
-        elif peak == start and eles[i] <= eles[start]:
-            start = peak = i
         elif eles[peak] - eles[i] > MAX_DIP_M:
             record(start, peak)
+            start = peak = i
+        elif eles[i] <= eles[start]:
+            # Back below the base after rising at most MAX_DIP_M, too little for a climb:
+            # restart here so rolling terrain does not lengthen the next climb.
             start = peak = i
     record(start, peak)
     return climbs
 
 
+def _same_climb(a: Climb, b: Climb) -> bool:
+    """Both ends close; on a long climb, gentle slopes let the measured ends move further."""
+    tolerance = max(SAME_CLIMB_M, SAME_END_SHARE * max(a.length_m, b.length_m))
+    return (haversine_m(*a.start, *b.start) <= tolerance
+            and haversine_m(*a.end, *b.end) <= tolerance)
+
+
 def merge_repeats(climbs: list[Climb]) -> list[Climb]:
-    """Group climbs that start and end at the same places; keep the fastest."""
+    """Group climbs that are the same climb ridden again; keep the fastest."""
     unique: list[Climb] = []
     for climb in sorted(climbs, key=lambda c: c.duration_s):
         for known in unique:
-            if (haversine_m(*known.start, *climb.start) <= SAME_CLIMB_M
-                    and haversine_m(*known.end, *climb.end) <= SAME_CLIMB_M):
+            if _same_climb(known, climb):
                 known.count += 1
                 break
         else:
@@ -152,7 +161,7 @@ def compute(conn: sqlite3.Connection, year: int, tz: dt.tzinfo) -> Skyline:
 
 
 def _offset(rank: int) -> int:
-    """0, -1, 1, -2, 2, …: the hardest climb sits in the middle of the range."""
+    """0, -1, 1, -2, 2, …: the hardest climb's summit sits in the middle of the range."""
     return (rank + 1) // 2 * (-1 if rank % 2 else 1)
 
 
@@ -170,14 +179,15 @@ def render(result: Skyline, year: int, max_climbs: int = 24):
         for rank in reversed(range(len(shown))):  # draw the hardest last, in front
             climb = shown[rank]
             width = 1.2 + 2.4 * climb.length_m / longest
-            x0 = _offset(rank) * 0.75 - width / 2
-            xs = [x0 + width * d / climb.length_m for d, _ in climb.profile]
+            # Summits are evenly spaced, so their numbers never overlap.
+            summit = _offset(rank) * 0.75
+            xs = [summit - width * (1 - d / climb.length_m) for d, _ in climb.profile]
             ys = [e for _, e in climb.profile]
             ax.fill_between(xs, 0, ys, color=CATEGORY_COLORS[climb.category], alpha=0.92,
                             linewidth=0)
             ax.plot(xs, ys, color="#f0f0f0", linewidth=0.8, alpha=0.8)
             if rank < 3:
-                ax.text(_offset(rank) * 0.75, climb.gain_m, f"{rank + 1}", ha="center", va="bottom",
+                ax.text(summit, climb.gain_m, f"{rank + 1}", ha="center", va="bottom",
                         fontsize=15, fontweight="bold", color=white)
         ax.set_ylim(0, max((c.gain_m for c in shown), default=1) * 1.12)
         ax.axis("off")
@@ -200,7 +210,7 @@ def render(result: Skyline, year: int, max_climbs: int = 24):
             bands.barh(0, share, left=left, color=color, height=0.5)
             if share >= 0.06:
                 bands.text(left + share / 2, 0, f"{name}\n{share:.0%}", ha="center", va="center",
-                           fontsize=11, color="#111122")
+                           fontsize=12, color="#111122")
             left += share
         bands.set_xlim(0, 1)
         bands.axis("off")

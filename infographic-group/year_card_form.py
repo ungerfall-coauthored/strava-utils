@@ -19,7 +19,8 @@ WARMUP_DAYS = 92          # start the averages before January so they are not ze
 MAX_STEP_S = 30.0
 BREAK_DAYS = 7
 DEFAULT_REST_HR = 60.0
-ZONES = (("Z1", 0.0, 0.6), ("Z2", 0.6, 0.7), ("Z3", 0.7, 0.8), ("Z4", 0.8, 0.9), ("Z5", 0.9, 9.9))
+ZONES = (("Z1", 0.0, 0.6), ("Z2", 0.6, 0.7), ("Z3", 0.7, 0.8), ("Z4", 0.8, 0.9),
+         ("Z5", 0.9, math.inf))
 
 
 @dataclass
@@ -95,6 +96,14 @@ def _rows(conn: sqlite3.Connection, activity_id: int, column: str) -> list[tuple
     ).fetchall()
 
 
+def estimate_max_hr(maxima: list[float]) -> float:
+    """The 99th percentile of per-activity maxima, so one-off spikes are ignored."""
+    if len(maxima) < 2:
+        return maxima[0] if maxima else 190.0
+    # "inclusive" stays within the data; the default method overshoots the top with few values.
+    return statistics.quantiles(maxima, n=100, method="inclusive")[98]
+
+
 def compute(conn: sqlite3.Connection, year: int, tz: dt.tzinfo, ftp: float | None = None,
             max_hr: float | None = None, rest_hr: float | None = None) -> Form:
     first, last = dt.date(year, 1, 1), dt.date(year, 12, 31)
@@ -112,11 +121,11 @@ def compute(conn: sqlite3.Connection, year: int, tz: dt.tzinfo, ftp: float | Non
                                          (activity["id"],)).fetchone()
             if sample_max:
                 maxima.append(sample_max)
-        if len(maxima) > 2:
-            max_hr = statistics.quantiles(maxima, n=100)[98]  # ignore one-off spikes
-        else:
-            max_hr = max(maxima) if maxima else 190.0
+        max_hr = estimate_max_hr(maxima)
     rest_hr = rest_hr or DEFAULT_REST_HR
+    if max_hr <= rest_hr:
+        raise ValueError(f"Maximum heart rate ({max_hr:.0f}) must be above the resting heart rate "
+                         f"({rest_hr:.0f}); set --max-hr and --rest-hr")
     if ftp is None:
         bests = [best_20min_power(_rows(conn, a["id"], "power")) for a in activities if a["avg_watts"]]
         bests = [b for b in bests if b]
@@ -174,7 +183,8 @@ def compute(conn: sqlite3.Connection, year: int, tz: dt.tzinfo, ftp: float | Non
                 breaks.append((run_start, end))
             run_start = None
 
-    in_year = [a for a in activities if year_store.local_start(a, tz).year == year]
+    in_year = [a for a in activities
+               if year_store.local_start(a, tz).year == year and year_metrics.is_ride(a)]
     longest = max(in_year, key=lambda a: a["distance_m"] or 0, default=None)
     return Form(days=days, load=load, fitness=fitness, fatigue=fatigue, form=form,
                 zone_seconds=zone_seconds, breaks=breaks,
@@ -210,27 +220,31 @@ def render(result: Form, year: int):
             ride_x = (result.longest_ride - result.days[0]).days
             ax.axvline(ride_x, color="#cccccc", linestyle=":", linewidth=1)
             ax.text(ride_x, ax.get_ylim()[0], " longest ride", rotation=90, va="bottom",
-                    fontsize=10, color="#cccccc", bbox=label_box)
+                    fontsize=12, color="#cccccc", bbox=label_box)
         month_starts = [(dt.date(year, m, 1) - result.days[0]).days for m in range(1, 13)]
         ax.set_xticks(month_starts, [m[0] for m in year_metrics.MONTHS])
+        ax.tick_params(labelsize=13)
         ax.set_xlim(0, len(x) - 1)
         ax.axhline(0, color="#555577", linewidth=0.8)
         for spine in ax.spines.values():
             spine.set_visible(False)
         ax.grid(axis="y", alpha=0.2)
-        ax.legend(loc="upper left", frameon=False, fontsize=12, ncols=3)
+        ax.legend(loc="upper left", frameon=False, fontsize=13, ncols=3)
 
         zones = fig.add_subplot(grid[1])
-        total = sum(result.zone_seconds.values()) or 1.0
+        measured = sum(result.zone_seconds.values())
         left = 0.0
         palette = ["#5a5a8c", "#3b6fb6", "#2ecc71", "#fdae6b", "#e74c3c"]
         for (name, _, _), color in zip(ZONES, palette):
-            share = result.zone_seconds[name] / total
+            share = result.zone_seconds[name] / measured if measured else 0.0
             zones.barh(0, share, left=left, color=color, height=0.5)
             if share >= 0.06:
                 zones.text(left + share / 2, 0, f"{name} {share:.0%}", ha="center", va="center",
-                           fontsize=11, color="#111122")
+                           fontsize=12, color="#111122")
             left += share
+        if not measured:
+            zones.text(0.5, 0, "No heart-rate data", ha="center", va="center", fontsize=13,
+                       color=year_cards.hex_color(year_cards.GREY))
         zones.set_xlim(0, 1)
         zones.axis("off")
         zones.set_title("Time in heart-rate zones", fontsize=13, loc="left",

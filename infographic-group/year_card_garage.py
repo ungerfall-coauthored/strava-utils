@@ -26,6 +26,8 @@ class Bike:
 
     @property
     def busiest_month(self) -> str:
+        if not any(self.by_month):
+            return "–"
         return year_metrics.MONTHS[max(range(12), key=lambda m: self.by_month[m])]
 
 

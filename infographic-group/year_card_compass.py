@@ -95,7 +95,7 @@ def render(result: Compass, year: int):
             ranges.barh(0, share, left=left, color=color, height=0.5)
             if share >= 0.12:
                 ranges.text(left + share / 2, 0, f"{label}\n{share:.0%}", ha="center", va="center",
-                            fontsize=11, color="#111122")
+                            fontsize=12, color="#111122")
             left += share
         ranges.set_xlim(0, 1)
         ranges.axis("off")

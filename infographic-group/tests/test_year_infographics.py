@@ -20,16 +20,31 @@ import year_metrics
 import year_render
 import year_store
 from tests import year_fixtures
-from year_privacy import Privacy
+from year_privacy import Privacy, haversine_m
 
 TZ = year_store.resolve_timezone("Europe/Istanbul")
 PRIVACY = Privacy(home=year_fixtures.HOME, radius_m=1000)
+UNRESOLVED = Privacy(home=None, radius_m=1000)
 
 
 @pytest.fixture
 def conn(tmp_path):
     connection = year_store.connect(tmp_path / "store.db")
     year_import.import_export(year_fixtures.write_export(tmp_path), connection, workers=1)
+    return connection
+
+
+def _store(*rides):
+    """In-memory store with (id, UTC start, seconds, type, position or None) rides."""
+    connection = year_store.connect(":memory:")
+    for activity_id, start, seconds, kind, position in rides:
+        year_store.upsert_activity(connection, {
+            "id": activity_id, "start_utc": start, "type": kind, "sport_type": kind.replace(" ", ""),
+            "elapsed_s": seconds, "moving_s": seconds,
+        })
+        if position:
+            year_store.replace_samples(connection, activity_id, None,
+                                       [(0.0, *position, None, 0.0, None, None, None, None)])
     return connection
 
 
@@ -71,7 +86,26 @@ def test_new_roads_never_draws_inside_or_across_hidden_areas(conn, monkeypatch):
 
 def test_new_roads_requires_a_place_to_hide(conn):
     with pytest.raises(ValueError):
-        new_roads.build(conn, 2026, TZ, Privacy(home=None, radius_m=1000))
+        new_roads.build(conn, 2026, TZ, UNRESOLVED)
+
+
+def test_new_roads_polylines_break_where_a_segment_is_hidden():
+    a, b, c, d, e, f = [(44.98, 6.98), (44.99, 6.99), (45.01, 7.01), (45.02, 7.02),
+                        (45.03, 7.03), (45.04, 7.04)]
+    segments = [(*a, *b, 0), (*b, *c, 0), (*c, *d, 0), (*d, *e, 0), (*e, *f, 1)]  # b–c crosses home
+    assert new_roads.visible_runs(segments, PRIVACY) == [(0, [a, b]), (0, [c, d, e]), (1, [e, f])]
+
+
+def test_new_roads_grid_marks_the_same_cells_with_numpy():
+    grid = new_roads._Grid(45.0)
+    track = [(45.0, 7.0), (45.0001, 7.0001), (45.003, 7.002), (45.05, 7.05), (45.0502, 7.0503)]
+    expected = set()
+    for start, end in zip(track, track[1:]):
+        length = haversine_m(*start, *end)
+        if length <= new_roads.MAX_JUMP_M:  # the 6 km jump is skipped
+            expected |= grid.cells_along(start, end, length)
+    assert grid.track_cells(track) == expected
+    assert grid.track_cells(track[:1]) == set()
 
 
 # ── Climb Skyline ─────────────────────────────────────────────────────────────
@@ -100,6 +134,13 @@ def test_small_dips_keep_one_climb_and_gentle_slopes_are_ignored():
     assert climbs.detect(_profile((3000, 2), (1000, -2))) == []
 
 
+def test_climb_starts_after_rolling_terrain_below_its_base():
+    # Bumps of 6 m whose dips end below the first one, then 2 km at 6%.
+    (climb,) = climbs.detect(_profile((300, 2), (200, -4), (200, 3), (200, -4), (2000, 6), (500, -6)))
+    assert climb.length_m == pytest.approx(2000, abs=120)
+    assert climb.grade_pct == pytest.approx(6.0, abs=0.4)
+
+
 def test_repeated_climbs_merge_and_keep_the_fastest():
     first = climbs.detect(_profile((2000, 6)))[0]
     second = climbs.detect(_profile((2000, 6)))[0]
@@ -107,6 +148,18 @@ def test_repeated_climbs_merge_and_keep_the_fastest():
     (merged,) = climbs.merge_repeats([first, second])
     assert merged.count == 2
     assert merged.duration_s == first.duration_s - 60
+
+
+def test_long_climbs_merge_when_their_ends_move_along_gentle_slopes():
+    def climb(start_lat, end_lat, length_m):
+        return climbs.Climb(length_m=length_m, gain_m=0.05 * length_m, duration_s=length_m / 3,
+                            start=(start_lat, 7.0), end=(end_lat, 7.0), profile=[])
+
+    # Starts 600 m and summits 300 m apart: one 10 km climb, but two different 2 km climbs.
+    pairs = {length: [climb(45.0, 45.1, length), climb(45.0054, 45.1027, length)]
+             for length in (10_000, 2_000)}
+    assert [c.count for c in climbs.merge_repeats(pairs[10_000])] == [2]
+    assert [c.count for c in climbs.merge_repeats(pairs[2_000])] == [1, 1]
 
 
 def test_skyline_from_rides(conn):
@@ -132,6 +185,16 @@ def test_rhythm_spreads_riding_time_over_local_hours(conn):
     assert result.earliest_start == dt.time(8, 30)
 
 
+def test_rhythm_and_daylight_follow_daylight_saving_changes():
+    berlin = year_store.resolve_timezone("Europe/Berlin")
+    # Sunday 01:30 CET for 2 h; clocks jump from 02:00 to 03:00, so it ends at 04:30 CEST.
+    store = _store((1, "2026-03-29T00:30:00Z", 7200.0, "Ride", None))
+    hours = rhythm.compute(store, 2026, berlin).hours
+    assert (hours[6, 1], hours[6, 2], hours[6, 3], hours[6, 4]) == pytest.approx((0.5, 0, 1, 0.5))
+    result = daylight.compute(store, 2026, berlin, Privacy(home=(52.0, 13.0), radius_m=1000))
+    assert result.dark_hours == pytest.approx(2.0)  # before sunrise all the way
+
+
 # ── Daylight and Temperature ─────────────────────────────────────────────────
 
 def test_sun_times_give_solstice_day_lengths():
@@ -150,6 +213,26 @@ def test_daylight_counts_time_in_the_dark(conn):
     assert result.dark_hours == pytest.approx((1440 + 1152) / 3600, abs=0.01)
     assert len(result.sun) == 365
     assert result.extreme(coldest=True).temperature == 12
+
+
+def test_daylight_in_polar_night_and_polar_day():
+    oslo = year_store.resolve_timezone("Europe/Oslo")
+    store = _store((1, "2026-12-15T10:00:00Z", 3600.0, "Ride", None),
+                   (2, "2026-06-21T22:00:00Z", 3600.0, "Ride", None))
+    result = daylight.compute(store, 2026, oslo, Privacy(home=(70.0, 19.0), radius_m=1000))
+    assert [ride.dark_seconds for ride in result.rides] == [0.0, 3600.0]  # midnight sun, then Dec
+    assert result.sun[dt.date(2026, 6, 21)] == (0.0, 24.0)
+    assert dt.date(2026, 12, 15) not in result.sun
+    # Sunset after midnight near the polar day must not wrap to the top of the chart.
+    assert all(sunrise <= sunset for sunrise, sunset in result.sun.values())
+
+
+def test_virtual_rides_give_no_place_for_the_sun_or_the_map():
+    store = _store((1, "2026-02-01T18:00:00Z", 3600.0, "Virtual Ride", year_fixtures.VIRTUAL_ORIGIN))
+    rides = year_metrics.year_rides(store, 2026, TZ)
+    assert year_metrics.reference_point(store, rides, None) is None
+    assert daylight.compute(store, 2026, TZ, UNRESOLVED).dark_hours is None
+    assert new_roads.build(store, 2026, TZ, UNRESOLVED) is None  # nothing to hide or draw
 
 
 # ── Form Waves ────────────────────────────────────────────────────────────────
@@ -172,6 +255,13 @@ def test_form_covers_the_year_with_heart_rate_load(conn):
     assert peak_day.year == 2026 and peak > 0
     assert sum(result.zone_seconds.values()) > 0
     assert result.breaks[0] == (dt.date(2026, 1, 2), dt.date(2026, 1, 9))
+
+
+def test_max_hr_estimate_stays_within_the_data(conn):
+    maxima = [170, 172, 175, 180, 181, 183, 185, 186, 188, 220]
+    assert 188 < form.estimate_max_hr(maxima) <= 220
+    with pytest.raises(ValueError):
+        form.compute(conn, 2026, TZ, max_hr=55)  # below the default resting heart rate
 
 
 # ── Compass and Range ─────────────────────────────────────────────────────────
@@ -217,3 +307,10 @@ def test_render_cards_reports_cards_without_data(conn, tmp_path):
     assert skipped == list(year_render.CARDS)
     with pytest.raises(ValueError):
         year_render.render_cards(conn, 2026, TZ, PRIVACY, tmp_path, names=["poster"])
+
+
+def test_cards_command_fails_without_data_or_with_bad_options(conn, tmp_path):
+    command = ["--db", str(tmp_path / "store.db"), "cards", "--out", str(tmp_path / "cards")]
+    assert year.main(command + ["--year", "2024"]) == 1
+    with pytest.raises(SystemExit):
+        year.main(command + ["--chain-km", "0"])

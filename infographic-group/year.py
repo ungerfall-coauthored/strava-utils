@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import math
 import sqlite3
 import sys
 from pathlib import Path
@@ -20,6 +21,16 @@ import year_store
 from year_privacy import DEFAULT_RADIUS_M, OFFSET_SHARE, detect_places, resolve_privacy
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "output"
+
+
+def _positive(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"expected a positive number, got {text!r}")
+    return value
 
 
 def _add_render_args(parser: argparse.ArgumentParser) -> None:
@@ -99,6 +110,9 @@ def _cmd_cards(conn, args) -> int:
                                                 names, options)
     for path in written:
         print(f"Saved {path}")
+    if not written:
+        print(f"error: not enough data in {args.year} for: {', '.join(skipped)}", file=sys.stderr)
+        return 1
     if skipped:
         print(f"Not enough data for: {', '.join(skipped)}")
     return 0
@@ -129,16 +143,16 @@ def main(argv: list[str] | None = None) -> int:
     _add_render_args(cards_parser)
     cards_parser.add_argument("--only", nargs="+", default=["all"],
                               choices=["all", "new-roads", "climbs", "rhythm", "daylight", "form",
-                                       "compass", "garage"])
-    cards_parser.add_argument("--ftp", type=float, metavar="W",
+                                       "compass", "garage"], help="Cards to render (default: all)")
+    cards_parser.add_argument("--ftp", type=_positive, metavar="W",
                               help="Functional threshold power (default: 95%% of best 20 min)")
-    cards_parser.add_argument("--max-hr", type=float, metavar="BPM",
+    cards_parser.add_argument("--max-hr", type=_positive, metavar="BPM",
                               help="Maximum heart rate (default: from your data)")
-    cards_parser.add_argument("--rest-hr", type=float, metavar="BPM",
+    cards_parser.add_argument("--rest-hr", type=_positive, metavar="BPM",
                               help="Resting heart rate (default: 60)")
-    cards_parser.add_argument("--chain-km", type=float, default=3000.0,
+    cards_parser.add_argument("--chain-km", type=_positive, default=3000.0, metavar="KM",
                               help="Kilometers per chain for the wear estimate (default: 3000)")
-    cards_parser.add_argument("--tire-km", type=float, default=5000.0,
+    cards_parser.add_argument("--tire-km", type=_positive, default=5000.0, metavar="KM",
                               help="Kilometers per set of tires (default: 5000)")
 
     args = parser.parse_args(argv)

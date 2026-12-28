@@ -57,16 +57,17 @@ def compute(conn: sqlite3.Connection, year: int, tz: dt.tzinfo) -> Rhythm:
     hours = np.zeros((7, 24))
     starts = []
     for activity in year_metrics.year_rides(conn, year, tz):
-        start = year_store.local_start(activity, tz)
-        starts.append(start)
+        moment = year_store.start_utc(activity)
+        starts.append(moment.astimezone(tz))
         remaining = activity["elapsed_s"] or activity["moving_s"] or 0.0
-        moment = start
+        # Step in UTC to each local hour boundary, so daylight-saving changes are exact.
         while remaining > 0:
-            next_hour = moment.replace(minute=0, second=0, microsecond=0) + dt.timedelta(hours=1)
-            chunk = min(remaining, (next_hour - moment).total_seconds())
-            hours[moment.weekday(), moment.hour] += chunk / 3600
+            local = moment.astimezone(tz)
+            chunk = min(remaining, 3600 - (local.minute * 60 + local.second
+                                           + local.microsecond / 1e6))
+            hours[local.weekday(), local.hour] += chunk / 3600
             remaining -= chunk
-            moment = next_hour
+            moment += dt.timedelta(seconds=chunk)
     return Rhythm(hours=hours, starts=starts)
 
 

@@ -74,30 +74,55 @@ def fmt_hours(seconds: float) -> str:
     return f"{seconds / 3600:,.0f} h" if seconds >= 36000 else f"{seconds / 3600:,.1f} h"
 
 
+def start_positions(conn: sqlite3.Connection, rides: Iterable) -> list[sqlite3.Row]:
+    """The first recorded (lat, lon) of each of ``rides`` that has one."""
+    return [
+        row for row in (
+            conn.execute("SELECT lat, lon FROM samples WHERE activity_id = ? AND lat IS NOT NULL "
+                         "AND lon IS NOT NULL ORDER BY t LIMIT 1", (activity["id"],)).fetchone()
+            for activity in rides
+        ) if row
+    ]
+
+
 def reference_point(conn: sqlite3.Connection, rides: Iterable, home: tuple[float, float] | None
                     ) -> tuple[float, float] | None:
-    """Home when known, else the median start of ``rides`` (used for sun and bearings)."""
+    """Home when known, else the median start of the outdoor ``rides`` (used for sun and bearings).
+
+    Virtual rides are skipped because their positions are in a game world.
+    """
     if home is not None:
         return home
-    starts = [track[0] for track in (year_store.track(conn, a["id"]) for a in rides) if track]
+    starts = start_positions(conn, (a for a in rides if not year_store.is_virtual(a)))
     if not starts:
         return None
     return statistics.median(p[0] for p in starts), statistics.median(p[1] for p in starts)
 
 
-# ── Sun position (NOAA approximation, accurate to about a minute) ────────────
+# ── Sun position (NOAA approximation, accurate to a few minutes) ─────────────
 
-def sun_times_utc(day: dt.date, lat: float, lon: float) -> tuple[dt.datetime, dt.datetime] | None:
-    """Sunrise and sunset in UTC, or ``None`` during polar day or night."""
+def _solar(day: dt.date) -> tuple[float, float]:
+    """Equation of time (minutes) and solar declination (radians) on ``day``."""
     gamma = 2 * math.pi / 365 * (day.timetuple().tm_yday - 1)
     eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(gamma) - 0.032077 * math.sin(gamma)
                        - 0.014615 * math.cos(2 * gamma) - 0.040849 * math.sin(2 * gamma))
     decl = (0.006918 - 0.399912 * math.cos(gamma) + 0.070257 * math.sin(gamma)
             - 0.006758 * math.cos(2 * gamma) + 0.000907 * math.sin(2 * gamma)
             - 0.002697 * math.cos(3 * gamma) + 0.00148 * math.sin(3 * gamma))
+    return eqtime, decl
+
+
+def _cos_sunrise_hour_angle(decl: float, lat: float) -> float:
+    """Below -1 the sun never sets; above 1 it never rises."""
     phi = math.radians(lat)
-    cos_ha = (math.cos(math.radians(90.833)) / (math.cos(phi) * math.cos(decl))
-              - math.tan(phi) * math.tan(decl))
+    return (math.cos(math.radians(90.833)) / (math.cos(phi) * math.cos(decl))
+            - math.tan(phi) * math.tan(decl))
+
+
+def sun_times_utc(day: dt.date, lat: float, lon: float) -> tuple[dt.datetime, dt.datetime] | None:
+    """Sunrise and sunset in UTC, or ``None`` during polar day or night (see :func:`sun_always_up`)."""
+    eqtime, decl = _solar(day)
+    cos_ha = _cos_sunrise_hour_angle(decl, lat)
     if not -1.0 <= cos_ha <= 1.0:
         return None
     ha = math.degrees(math.acos(cos_ha))
@@ -105,3 +130,8 @@ def sun_times_utc(day: dt.date, lat: float, lon: float) -> tuple[dt.datetime, dt
     sunrise = midnight + dt.timedelta(minutes=720 - 4 * (lon + ha) - eqtime)
     sunset = midnight + dt.timedelta(minutes=720 - 4 * (lon - ha) - eqtime)
     return sunrise, sunset
+
+
+def sun_always_up(day: dt.date, lat: float) -> bool:
+    """Whether the sun stays above the horizon all day (polar day)."""
+    return _cos_sunrise_hour_angle(_solar(day)[1], lat) < -1.0
