@@ -5,3 +5,6 @@ staticmap
 beautifulsoup4
 playwright
 python-dotenv
+stravavis
+fitdecode
+pandas

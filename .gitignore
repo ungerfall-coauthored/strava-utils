@@ -340,6 +340,14 @@ __pycache__/
 infographic-group/strava_cache.db
 infographic-group/riders.json.bak
 
+# Personal Strava exports and year-in-review databases
+export_*.zip
+export_*/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
 # Cake - Uncomment if you are using it
 # tools/**
 # !tools/packages.config
