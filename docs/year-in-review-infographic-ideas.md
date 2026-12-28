@@ -188,3 +188,16 @@ ideas from activity files that partners choose to share; see
    gear lookup per bike for idea 10).
 2. Add your account export, details, and streams for ideas 1, 2, 4, 5, and 6.
 3. Set up file sharing with partners before ideas 7 and 9.
+
+## Implementation status
+
+The first build uses only the athlete's own data. Two cards replace the ideas
+that need partners' rides: **Compass and Range** (the direction and distance
+of each ride's farthest point from home, instead of Crew Constellation) and
+**Most-Loved Rides** (rides ranked by kudos, comments, and photos, instead of
+Rivalry Cards).
+
+| Card | Status |
+|---|---|
+| New Roads Atlas, Climb Skyline, Ride Rhythm Clock, Daylight and Temperature, Form Waves, Compass and Range, Garage Odometer | Built from the account export: `python year.py cards` (see the README) |
+| Segment Progress Strips, Drafting Dividend, Most-Loved Rides | Planned; they need fields that only the Strava API provides, read through the athlete's own API application |

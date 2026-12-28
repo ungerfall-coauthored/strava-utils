@@ -129,13 +129,17 @@ def render_card(title: str, year: int, subtitle: str = "", body: Image.Image | N
     if stats:
         stats = list(stats)[:3]
         column = (WIDTH - 2 * MARGIN) // len(stats)
-        value_font, label_font = font(60, bold=True), font(26)
+        label_font = font(26)
         for index, stat in enumerate(stats):
             center = MARGIN + column * index + column // 2
             if index:
                 x = MARGIN + column * index
                 draw.line([(x, STATS_TOP + 10), (x, STATS_TOP + 190)], fill=GRID, width=2)
-            draw.text((center, STATS_TOP + 60), stat.value, font=value_font, fill=WHITE, anchor="mm")
+            size = 60
+            while size > 32 and draw.textlength(stat.value, font=font(size, bold=True)) > column - 24:
+                size -= 2
+            draw.text((center, STATS_TOP + 60), stat.value, font=font(size, bold=True), fill=WHITE,
+                      anchor="mm")
             for offset, line in enumerate(_wrap(draw, stat.label, label_font, column - 30)[:2]):
                 draw.text((center, STATS_TOP + 125 + offset * 34), line, font=label_font,
                           fill=GREY, anchor="mm")
