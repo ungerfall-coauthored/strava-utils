@@ -21,6 +21,7 @@ infographic (usage in `.agents/skills/strava-infographic-today-group/SKILL.md`).
 
 - From `infographic-group/`: `python -m pip install -r requirements.txt pytest`
 - From `infographic-group/`: `python -m pytest tests/ -v`
+- From `infographic-group/`: `python year.py --help` (year-in-review tools for a Strava bulk export)
 - From the repository root: `dotnet build strava-utils.sln`
 
 ## Workflow
