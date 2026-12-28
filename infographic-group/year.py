@@ -4,6 +4,7 @@
 Examples (run from ``infographic-group``):
     python year.py import ~/Downloads/export_12345678.zip
     python year.py home
+    python year.py cards --year 2026
     python year.py classic --year 2026
 """
 
@@ -32,7 +33,6 @@ def _add_render_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--privacy-radius", type=float, default=DEFAULT_RADIUS_M, metavar="M",
                         help="Never draw tracks this close to a hidden place "
                              f"(default: {DEFAULT_RADIUS_M:.0f}; 0 draws tracks unmasked)")
-    parser.add_argument("--types", help="Comma-separated activity types to include (default: all)")
 
 
 def _privacy(conn, args):
@@ -87,6 +87,23 @@ def _cmd_classic(conn, args) -> int:
     return 0
 
 
+def _cmd_cards(conn, args) -> int:
+    import year_render
+
+    tz = year_store.resolve_timezone(args.timezone)
+    out = Path(args.out).expanduser() if args.out else DEFAULT_OUTPUT / f"year-{args.year}"
+    names = year_render.CARDS if "all" in args.only else args.only
+    options = year_render.CardOptions(ftp=args.ftp, max_hr=args.max_hr, rest_hr=args.rest_hr,
+                                      chain_km=args.chain_km, tire_km=args.tire_km)
+    written, skipped = year_render.render_cards(conn, args.year, tz, _privacy(conn, args), out,
+                                                names, options)
+    for path in written:
+        print(f"Saved {path}")
+    if skipped:
+        print(f"Not enough data for: {', '.join(skipped)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--db", help=f"SQLite database (default: {year_store.default_db_path()})")
@@ -103,12 +120,30 @@ def main(argv: list[str] | None = None) -> int:
 
     classic_parser = commands.add_parser("classic", help="Render strava_py plots for one year")
     _add_render_args(classic_parser)
+    classic_parser.add_argument("--types", help="Comma-separated activity types (default: all)")
     classic_parser.add_argument("--plots", nargs="+", default=["all"],
                                 choices=["all", "facets", "map", "elevations", "landscape",
                                          "calendar", "dumbbell"])
 
+    cards_parser = commands.add_parser("cards", help="Render the 1080×1920 year-in-review cards")
+    _add_render_args(cards_parser)
+    cards_parser.add_argument("--only", nargs="+", default=["all"],
+                              choices=["all", "new-roads", "climbs", "rhythm", "daylight", "form",
+                                       "compass", "garage"])
+    cards_parser.add_argument("--ftp", type=float, metavar="W",
+                              help="Functional threshold power (default: 95%% of best 20 min)")
+    cards_parser.add_argument("--max-hr", type=float, metavar="BPM",
+                              help="Maximum heart rate (default: from your data)")
+    cards_parser.add_argument("--rest-hr", type=float, metavar="BPM",
+                              help="Resting heart rate (default: 60)")
+    cards_parser.add_argument("--chain-km", type=float, default=3000.0,
+                              help="Kilometers per chain for the wear estimate (default: 3000)")
+    cards_parser.add_argument("--tire-km", type=float, default=5000.0,
+                              help="Kilometers per set of tires (default: 5000)")
+
     args = parser.parse_args(argv)
-    handler = {"import": _cmd_import, "home": _cmd_home, "classic": _cmd_classic}[args.command]
+    handler = {"import": _cmd_import, "home": _cmd_home, "classic": _cmd_classic,
+               "cards": _cmd_cards}[args.command]
     try:
         conn = year_store.connect(args.db)
         try:

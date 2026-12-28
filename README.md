@@ -11,6 +11,7 @@ My Account → "Download your account"), not the Strava API. Run them from
 python -m pip install -r requirements.txt
 python year.py import ~/path/to/export.zip  # activities.csv plus FIT/GPX/TCX files
 python year.py home                          # list the places that plots hide
+python year.py cards --year 2026             # 1080×1920 cards in ../output/year-2026/
 python year.py classic --year 2026           # strava_py plots in ../output/year-2026/
 ```
 
@@ -30,6 +31,10 @@ python year.py classic --year 2026           # strava_py plots in ../output/year
 - Track plots stop with an error when no place is found; `--privacy-radius 0`
   draws tracks unmasked.
 - Local times use `--timezone`, `STRAVA_UTILS_TZ`, or the system time zone.
+- `cards` renders New Roads Atlas, Climb Skyline, Ride Rhythm Clock, Daylight
+  and Temperature, Form Waves, Compass and Range, and Garage Odometer; pick
+  some with `--only`. Form Waves accepts `--ftp`, `--max-hr`, and `--rest-hr`;
+  Garage Odometer accepts `--chain-km` and `--tire-km`.
 - `classic` renders the [strava_py](https://github.com/marcusvolz/strava_py)
   facets, map, elevations, landscape, calendar, and dumbbell plots.
 

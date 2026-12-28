@@ -32,7 +32,7 @@ HEADER = [
 # id: (UTC start, name, type, sport type, file, bearing°, out km, climb m, gear, commute)
 ACTIVITIES = {
     101: (dt.datetime(2026, 3, 14, 7, 0, tzinfo=UTC), "Spring hills", "Ride", "Ride",
-          "activities/101.gpx", 90, 10, 300, "Road Bike", False),
+          "activities/101.gpx", 90, 10, 400, "Road Bike", False),
     102: (dt.datetime(2026, 7, 5, 5, 30, tzinfo=UTC), "Summer north", "Ride", "Ride",
           "activities/102.tcx.gz", 0, 12, 150, "Road Bike", True),
     103: (dt.datetime(2025, 9, 10, 6, 0, tzinfo=UTC), "Last year east", "Ride",
