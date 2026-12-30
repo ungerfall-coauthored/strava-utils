@@ -21,7 +21,7 @@ infographic (usage in `.agents/skills/strava-infographic-today-group/SKILL.md`).
 
 ## Commands
 
-Run each Python project's commands from its own folder; both use a `tests` package.
+Run each Python project's commands from its own folder; each has its own `requirements.txt`.
 
 - From `infographic-group/`: `python -m pip install -r requirements.txt pytest`
 - From `infographic-group/`: `python -m pytest tests/ -v`

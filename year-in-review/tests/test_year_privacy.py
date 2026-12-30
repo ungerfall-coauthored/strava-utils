@@ -5,9 +5,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import year_fixtures
 import year_import
 import year_store
-from tests import year_fixtures
 from year_privacy import (OFFSET_SHARE, Privacy, destination, detect_home, detect_places,
                           haversine_m, parse_home, resolve_privacy)
 

@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import year_export
-from tests import year_fixtures
+import year_fixtures
 
 UTC = dt.timezone.utc
 

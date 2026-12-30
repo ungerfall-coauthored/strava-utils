@@ -15,11 +15,11 @@ import year_card_form as form
 import year_card_garage as garage
 import year_card_new_roads as new_roads
 import year_card_rhythm as rhythm
+import year_fixtures
 import year_import
 import year_metrics
 import year_render
 import year_store
-from tests import year_fixtures
 from year_privacy import Privacy, haversine_m
 
 TZ = year_store.resolve_timezone("Europe/Istanbul")
