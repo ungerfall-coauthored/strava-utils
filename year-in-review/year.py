@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Year-in-review tools for your own Strava bulk export.
 
-Examples (run from ``infographic-group``):
+Examples (run from ``year-in-review``):
     python year.py import ~/Downloads/export_12345678.zip
     python year.py home
     python year.py cards --year 2026

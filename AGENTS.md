@@ -15,13 +15,19 @@ infographic (usage in `.agents/skills/strava-infographic-today-group/SKILL.md`).
   small .NET console project.
 - `infographic-group/tests/` — pytest suite; its saved Strava pages live in
   `infographic-group/test_fixtures/`.
+- `year-in-review/` — personal year-in-review tools (`year.py` entry point)
+  that read the athlete's own Strava bulk export; tests in `year-in-review/tests/`.
 - `StravaSharp.OAuth2Client/` — .NET OAuth2 client library.
 
 ## Commands
 
+Run each Python project's commands from its own folder; both use a `tests` package.
+
 - From `infographic-group/`: `python -m pip install -r requirements.txt pytest`
 - From `infographic-group/`: `python -m pytest tests/ -v`
-- From `infographic-group/`: `python year.py --help` (year-in-review tools for a Strava bulk export)
+- From `year-in-review/`: `python -m pip install -r requirements.txt pytest`
+- From `year-in-review/`: `python -m pytest tests/ -v`
+- From `year-in-review/`: `python year.py --help`
 - From the repository root: `dotnet build strava-utils.sln`
 
 ## Workflow
