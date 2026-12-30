@@ -3,9 +3,10 @@ A set of automation scripts to work with Strava API
 
 ## Year in review from your own data
 
-The year-in-review tools read your Strava bulk export (strava.com → Settings →
-My Account → "Download your account"), not the Strava API. Run them from
-`infographic-group/`:
+The year-in-review tools in `year-in-review/` read your Strava bulk export
+(strava.com → Settings → My Account → "Download your account"), not the Strava
+API. They are separate from the group-ride infographic in `infographic-group/`.
+Run them from `year-in-review/`:
 
 ```bash
 python -m pip install -r requirements.txt

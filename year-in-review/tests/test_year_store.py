@@ -7,9 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import year_fixtures
 import year_import
 import year_store
-from tests import year_fixtures
 
 
 def _imported(tmp_path, as_zip=False):

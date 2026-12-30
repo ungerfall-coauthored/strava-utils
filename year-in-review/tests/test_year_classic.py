@@ -8,9 +8,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import year
 import year_classic
+import year_fixtures
 import year_import
 import year_store
-from tests import year_fixtures
 from year_privacy import Privacy, destination, haversine_m
 
 

@@ -191,6 +191,12 @@ ideas from activity files that partners choose to share; see
 
 ## Implementation status
 
+The year-in-review tools live in `year-in-review/`, separate from the
+group-ride infographic in `infographic-group/`, and import nothing from it. The
+modules named above (`strava_client`, `db.py`, `strava_scraper`, the
+renderers, and `layout_composer`) belong to the group-ride tool and only
+illustrate techniques.
+
 The first build uses only the athlete's own data. Two cards replace the ideas
 that need partners' rides: **Compass and Range** (the direction and distance
 of each ride's farthest point from home, instead of Crew Constellation) and
